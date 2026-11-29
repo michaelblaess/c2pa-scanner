@@ -176,5 +176,11 @@
   "progress.pages": "Crawle Seiten",
   "progress.images": "Prüfe Bilder",
   "progress.cancelling": "Abbruch läuft ...",
-  "log.scan_cancelled": "Lauf abgebrochen - keine weiteren Seiten und Bilder."
+  "log.scan_cancelled": "Lauf abgebrochen - keine weiteren Seiten und Bilder.",
+
+  "menu.synthid": "Mit SynthID Detector prüfen",
+  "notify.image_failed": "Das Bild konnte nicht geladen werden",
+  "notify.synthid_opened": "{name} gespeichert. Auf synthid.com von Hand hochladen.",
+  "notify.browser_failed": "Browser ließ sich nicht öffnen: {url}",
+  "log.synthid_saved": "Bild für den SynthID Detector gespeichert: {path} - hochladen auf {url}"
 }

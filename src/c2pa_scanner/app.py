@@ -6,7 +6,9 @@ import asyncio
 import contextlib
 import dataclasses
 import traceback
+import webbrowser
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -535,9 +537,8 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         data = await self._preview_service.capture(page_url, image_url, on_phase=on_phase)
         panel.show_bytes(data, "" if data else "Vorschau fehlgeschlagen", page_url)
 
-    @work(exclusive=True, group="preview")
-    async def _load_preview(self, image_url: str, page_url: str) -> None:
-        panel = self.query_one("#preview", PreviewPanel)
+    async def _fetch_image(self, image_url: str) -> bytes | None:
+        """Holt ein Bild aus dem Zwischenspeicher oder vom Server, None bei einem Fehler."""
         data = self._preview_cache.get(image_url)
         if data is None:
             try:
@@ -548,10 +549,16 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
                     response = await client.get(image_url)
                     response.raise_for_status()
                     data = response.content
-            except Exception:  # noqa: BLE001 - Vorschau darf nie crashen
+            except Exception:  # noqa: BLE001 - der Aufrufer meldet den Fehlschlag
                 data = None
             if data is not None:
                 self._preview_cache[image_url] = data
+        return data
+
+    @work(exclusive=True, group="preview")
+    async def _load_preview(self, image_url: str, page_url: str) -> None:
+        panel = self.query_one("#preview", PreviewPanel)
+        data = await self._fetch_image(image_url)
         panel.show_bytes(data, _url_name(image_url), page_url)
 
     def action_c2pa_details(self) -> None:
@@ -566,24 +573,54 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         from c2pa_scanner.infrastructure.c2pa_reader import read_manifest_json
         from c2pa_scanner.screens.c2pa_details import C2paDetailsScreen
 
-        data = self._preview_cache.get(image_url)
-        if data is None:
-            try:
-                async with httpx.AsyncClient(
-                    verify=False, follow_redirects=True, timeout=15.0,
-                    headers={"User-Agent": _USER_AGENT}, proxy=self._proxy.strip() or None,
-                ) as client:
-                    response = await client.get(image_url)
-                    response.raise_for_status()
-                    data = response.content
-            except Exception:  # noqa: BLE001 - Fehler im Dialog anzeigen
-                data = None
-            if data is not None:
-                self._preview_cache[image_url] = data
+        data = await self._fetch_image(image_url)
         manifest = (
             await asyncio.to_thread(read_manifest_json, data, "") if data is not None else None
         )
         self.push_screen(C2paDetailsScreen(title=title, manifest_json=manifest))
+
+    def action_check_synthid(self) -> None:
+        """Speichert das markierte Bild und öffnet Googles SynthID Detector."""
+        finding = self._current_finding
+        if finding is None:
+            self.notify(t("notify.no_row"), severity="warning")
+            return
+        self._prepare_synthid(finding.image_url)
+
+    @work(exclusive=True, group="synthid")
+    async def _prepare_synthid(self, image_url: str) -> None:
+        from c2pa_scanner.services.synthid import is_image, suggested_filename
+
+        data = await self._fetch_image(image_url)
+        if data is None or not is_image(data):
+            self.notify(t("notify.image_failed"), severity="error")
+            return
+        self.push_screen(
+            FileSave(
+                location=str(Path.cwd()), default_file=suggested_filename(image_url, data)
+            ),
+            callback=partial(self._on_synthid_target, data),
+        )
+
+    def _on_synthid_target(self, data: bytes, target: Path | None) -> None:
+        if target is None:
+            return
+        from c2pa_scanner.services.synthid import SYNTHID_DETECTOR_URL
+
+        try:
+            Path(target).write_bytes(data)
+        except OSError as exc:
+            self.notify(t("notify.save_failed", error=exc), severity="error")
+            return
+        self.post_message(
+            LogMessage.success(t("log.synthid_saved", path=target, url=SYNTHID_DETECTOR_URL))
+        )
+        if webbrowser.open(SYNTHID_DETECTOR_URL):
+            self.notify(t("notify.synthid_opened", name=Path(target).name))
+        else:
+            self.notify(
+                t("notify.browser_failed", url=SYNTHID_DETECTOR_URL), severity="warning"
+            )
 
     def _update_stats(self) -> None:
         header = self.query_one("#stats", InfoHeader)
@@ -724,6 +761,7 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
             ContextMenuItem.separator(),
             ContextMenuItem("toggle_ai", "Alle anzeigen" if only_ai else "Nur KI-Bilder"),
             ContextMenuItem("c2pa_details", "C2PA-Details anzeigen", enabled=has_current),
+            ContextMenuItem("check_synthid", t("menu.synthid"), enabled=has_current),
         ]
         self.push_screen(
             ContextMenuScreen(items, at=(event.x, event.y)),
@@ -737,6 +775,7 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
             "export_clip": self.action_export_clip,
             "toggle_ai": self.action_toggle_ai,
             "c2pa_details": self.action_c2pa_details,
+            "check_synthid": self.action_check_synthid,
         }
         handler = actions.get(action_id or "")
         if handler is not None:

@@ -176,5 +176,11 @@
   "progress.pages": "Crawling pages",
   "progress.images": "Checking images",
   "progress.cancelling": "Cancelling ...",
-  "log.scan_cancelled": "Run cancelled - no further pages and images."
+  "log.scan_cancelled": "Run cancelled - no further pages and images.",
+
+  "menu.synthid": "Check with SynthID Detector",
+  "notify.image_failed": "The image could not be loaded",
+  "notify.synthid_opened": "{name} saved. Upload it by hand at synthid.com.",
+  "notify.browser_failed": "Could not open the browser: {url}",
+  "log.synthid_saved": "Image saved for the SynthID Detector: {path} - upload it at {url}"
 }

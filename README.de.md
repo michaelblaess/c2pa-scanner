@@ -179,6 +179,10 @@ Jedes Verkleinern/Zuschneiden bricht die C2PA-Signatur - also möglichst das Ori
   Kommentarfeld automatisch in eine echte Tabelle um) und **Wiki Markup** für ältere
   Jira-Server/Data-Center-Instanzen.
 
+- **SynthID von Hand prüfen**: *Mit SynthID Detector prüfen* im Rechtsklick-Menü speichert das Bild
+  lokal und öffnet [synthid.com](https://synthid.com). Hochladen musst Du selbst, der Scanner
+  überträgt nichts. Ein Treffer zeigt KI auch dann, wenn die Metadaten entfernt wurden, ein fehlender
+  beweist nichts. Das Scan-Ergebnis ändert sich dadurch nicht.
 - **Zweisprachig**: die Oberfläche gibt es auf Deutsch und Englisch. Beim ersten Start richtet sie
   sich nach Deiner Systemumgebung - Deutsch nur bei nachweislich deutschsprachiger Umgebung, jeder
   andere Fall (auch ein Fehler beim Auslesen) führt zu Englisch. Umschalten kannst Du jederzeit
@@ -190,8 +194,10 @@ Vollständigkeitshalber die Alternativen, die es gibt, aber bewusst NICHT eingeb
 
 - **Unsichtbare Wasserzeichen** (Google SynthID, Meta, Amazon Titan): robust gegen Bearbeitung, aber
   jedes Verfahren braucht den Detektor seines Anbieters - es gibt keinen offenen, universellen Reader.
-  SynthID ist nur über Googles eigenes Portal prüfbar, nicht als Bibliothek. **Grund: nicht
-  integrierbar.**
+  Für SynthID gibt es Googles Portal [synthid.com](https://synthid.com) zum Prüfen von Hand. Die
+  Content Detection API in der Google Cloud ist eine Private Preview mit Zugang nur auf Antrag
+  (Stand November 2026). **Grund: nicht automatisch integrierbar.** Von Hand geht es per
+  Rechtsklick, siehe oben.
 - **ML-Klassifikatoren** ("ist das KI?", z.B. Hive, Sensity, Illuminarty): generatorübergreifend und
   nach Kompression/Verkleinern unzuverlässig (hohe Falsch-Positiv- UND Falsch-Negativ-Raten), veralten
   schnell, adversarial fragil. **Grund: für eine Kennzeichnungs-Entscheidung nicht verteidigbar** - das

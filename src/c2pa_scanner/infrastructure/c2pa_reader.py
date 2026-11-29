@@ -61,7 +61,7 @@ def ensure_c2pa_available() -> None:
         raise C2paUnavailableError(_availability)
 
 
-def _sniff_mime(data: bytes, fallback: str) -> str:
+def sniff_mime(data: bytes, fallback: str) -> str:
     for magic, mime in _MAGIC:
         if data.startswith(magic):
             return mime
@@ -79,7 +79,7 @@ def _sniff_mime(data: bytes, fallback: str) -> str:
 def _resolve_mime(data: bytes, content_type: str) -> str:
     mime = content_type.split(";")[0].strip().lower()
     if not mime.startswith("image/"):
-        mime = _sniff_mime(data, mime)
+        mime = sniff_mime(data, mime)
     return mime
 
 

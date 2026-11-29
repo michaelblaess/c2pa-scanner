@@ -178,6 +178,10 @@ signature, so scan the original master where possible.
   (Settings -> Export): **Markdown** for Jira Cloud (converts to a real table when pasted into a
   comment) and **Wiki Markup** for older Jira Server/Data Center instances.
 
+- **Manual SynthID check**: *Check with SynthID Detector* in the right-click menu saves the image
+  locally and opens [synthid.com](https://synthid.com). You upload it yourself, the scanner transfers
+  nothing. A hit reveals AI even when the metadata has been stripped, a miss proves nothing. The scan
+  result does not change.
 - **Two languages**: the interface is available in English and German. On first start the language
   follows your system environment - German only for a demonstrably German-speaking environment,
   everything else (including any error while reading it) falls back to English. You can switch at
@@ -188,8 +192,10 @@ signature, so scan the original master where possible.
 For completeness, the alternatives that exist but are deliberately NOT built in:
 
 - **Invisible watermarks** (Google SynthID, Meta, Amazon Titan): robust against edits, but each scheme
-  needs its vendor's own detector - there is no open, universal reader. SynthID can only be checked via
-  Google's own portal, not as a library. **Reason: not integrable.**
+  needs its vendor's own detector - there is no open, universal reader. For SynthID, Google's
+  portal [synthid.com](https://synthid.com) allows manual checks. The Content Detection API in Google
+  Cloud is a private preview with access on application only (as of November 2026). **Reason: cannot
+  be integrated automatically.** Manual checks are available via right-click, see above.
 - **ML classifiers** ("is this AI?", e.g. Hive, Sensity, Illuminarty): unreliable across generators and
   after compression/resize (high false-positive AND false-negative rates), age quickly, adversarially
   fragile. **Reason: not defensible for a labeling decision** - it would undermine the solid verdict; at
