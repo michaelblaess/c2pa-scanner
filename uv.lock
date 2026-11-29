@@ -105,7 +105,7 @@ wheels = [
 
 [[package]]
 name = "c2pa-scanner"
-version = "0.7.3"
+version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "c2pa-python" },
