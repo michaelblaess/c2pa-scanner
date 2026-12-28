@@ -10,20 +10,43 @@ ohne einen echten Browser (Playwright) zu brauchen.
 
 from __future__ import annotations
 
+import asyncio
 import re
+from collections.abc import Iterator
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import urldefrag, urljoin, urlparse
+from urllib.parse import urldefrag, urlparse
 
 import httpx
+
+from c2pa_scanner.infrastructure.fetch import PAGE_LIMIT, fetch
+from c2pa_scanner.infrastructure.urls import web_url
 
 _IMG_EXT = r"(?:jpe?g|png|webp|avif|heic|heif|gif|tiff?|bmp)"
 # Absolute (https://...) oder wurzel-relative (/...) URL, die auf eine Bildendung
 # zeigt, optional mit Querystring. HTML-Entities (&amp;) werden danach dekodiert.
-_IMG_URL_RE = re.compile(
-    r"""(?:https?://[^\s"'<>()]+|/[^\s"'<>()]+)\.""" + _IMG_EXT + r"""(?:[?&][^\s"'<>()]*)?""",
-    re.IGNORECASE,
-)
+# Bewusst drei kleine Muster statt einem grossen: das grosse brauchte bei vielen
+# Schraegstrichen ohne Bildendung quadratisch viel Zeit.
+_TOKEN_RE = re.compile(r"""[^\s"'<>()]+""")
+_URL_START_RE = re.compile(r"https?://|/", re.IGNORECASE)
+_IMG_EXT_RE = re.compile(r"\." + _IMG_EXT, re.IGNORECASE)
+
+
+def _find_image_urls(fragment: str) -> Iterator[str]:
+    """Liefert je zusammenhaengendem Textstueck die Adresse bis zur letzten Bildendung."""
+    for token_match in _TOKEN_RE.finditer(fragment):
+        token = token_match.group()
+        start = _URL_START_RE.search(token)
+        if start is None:
+            continue
+        extension: re.Match[str] | None = None
+        # Zwischen Anfang und Endung muss mindestens ein Zeichen stehen.
+        for extension in _IMG_EXT_RE.finditer(token, start.end() + 1):  # noqa: B007
+            pass
+        if extension is None:
+            continue
+        end = len(token) if token[extension.end() :][:1] in ("?", "&") else extension.end()
+        yield token[start.start() : end]
 
 
 class _ImgParser(HTMLParser):
@@ -101,8 +124,11 @@ def extract_image_urls_from_html(html: str, base_url: str) -> list[str]:
     def add(raw: str) -> None:
         if not raw or raw.startswith("data:"):
             return
-        absolute = urldefrag(urljoin(base_url, unescape(raw.strip())))[0]
-        if absolute and absolute not in seen and not _is_svg(absolute):
+        resolved = web_url(unescape(raw), base_url)
+        if resolved is None:  # nur diese eine Adresse ueberspringen, nicht die Seite
+            return
+        absolute = urldefrag(resolved)[0]
+        if absolute not in seen and not _is_svg(absolute):
             seen.add(absolute)
             result.append(absolute)
 
@@ -117,9 +143,9 @@ def extract_image_urls_from_html(html: str, base_url: str) -> list[str]:
     # Bildes, das die Seite auch zeigt. Gleiche Regel wie in SiteHammer.
     own_host = _host(base_url)
     foreign_links = {
-        absolute
-        for absolute in (urldefrag(urljoin(base_url, link.strip()))[0] for link in parser.links)
-        if absolute and _host(absolute) != own_host
+        urldefrag(resolved)[0]
+        for resolved in (web_url(link, base_url) for link in parser.links)
+        if resolved is not None and _host(resolved) != own_host
     }
     # Jedes Fragment einzeln durchsuchen, damit die Zeichenklasse nicht ueber
     # Attributgrenzen hinweglaeuft. Entities muessen dabei aufgeloest sein: in
@@ -127,19 +153,23 @@ def extract_image_urls_from_html(html: str, base_url: str) -> list[str]:
     # JSON-Fragmente (z.B. /RestApi/comments-api/... bis zum naechsten Bildsuffix)
     # als eine Muell-URL einfangen. Das erledigt der Parser (siehe _ImgParser).
     for fragment in parser.markup:
-        for match in _IMG_URL_RE.finditer(fragment):
-            if urldefrag(urljoin(base_url, match.group(0).strip()))[0] in foreign_links:
+        for candidate in _find_image_urls(fragment):
+            resolved = web_url(candidate, base_url)
+            if resolved is None or urldefrag(resolved)[0] in foreign_links:
                 continue
-            add(match.group(0))
+            add(candidate)
 
     return result
 
 
 async def fetch_page_images(client: httpx.AsyncClient, page_url: str) -> list[str]:
     """Laedt eine Seite und gibt ihre absoluten Bild-URLs zurueck."""
-    response = await client.get(page_url)
+    response = await fetch(client, page_url, PAGE_LIMIT)
     response.raise_for_status()
     content_type = response.headers.get("content-type", "").lower()
     if "html" not in content_type:
         return []
-    return extract_image_urls_from_html(response.text, str(response.url))
+    # Im Thread: eine sehr grosse Seite soll die Oberflaeche nicht anhalten.
+    return await asyncio.to_thread(
+        extract_image_urls_from_html, response.text, str(response.url)
+    )

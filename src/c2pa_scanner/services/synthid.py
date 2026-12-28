@@ -48,7 +48,7 @@ def suggested_filename(image_url: str, data: bytes) -> str:
     CMS liefern Bilder oft unter einer Adresse ohne oder mit falscher Endung aus.
     """
     name = unquote(urlsplit(image_url).path).rstrip("/").rsplit("/", 1)[-1]
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f]', "_", name).strip(" .")
     stem, _, suffix = name.rpartition(".")
     extension = f".{suffix.lower()}"
     if not any(extension in options for options in _EXTENSIONS.values()):

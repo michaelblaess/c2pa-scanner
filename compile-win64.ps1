@@ -72,7 +72,7 @@ if (Test-Path $iconPath) {
 & $python -m nuitka --version 2>$null 1>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Nuitka fehlt im venv - installiere..." -ForegroundColor Yellow
-    & uv pip install nuitka
+    & uv pip install nuitka==4.4
     if ($LASTEXITCODE -ne 0) { throw "Nuitka-Installation fehlgeschlagen" }
 }
 

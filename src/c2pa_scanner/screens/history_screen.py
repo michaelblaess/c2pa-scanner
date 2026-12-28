@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -11,6 +12,7 @@ from textual.widgets import Button, DataTable, Static
 
 from c2pa_scanner.i18n import t
 from c2pa_scanner.infrastructure.history import HistoryEntry
+from c2pa_scanner.text_safety import plain_text
 
 
 class HistoryScreen(ModalScreen[str | None]):
@@ -46,7 +48,7 @@ class HistoryScreen(ModalScreen[str | None]):
                 yield Button(t("common.close"), variant="default", id="hist-close")
 
     def on_mount(self) -> None:
-        table: DataTable[str] = self.query_one("#history-table", DataTable)
+        table: DataTable[Text | str] = self.query_one("#history-table", DataTable)
         table.add_columns(
             t("history.col_sitemap"),
             t("history.col_when"),
@@ -56,8 +58,8 @@ class HistoryScreen(ModalScreen[str | None]):
         )
         for i, entry in enumerate(self._entries):
             table.add_row(
-                entry.sitemap,
-                entry.at,
+                plain_text(entry.sitemap, no_wrap=True),
+                plain_text(entry.at, no_wrap=True),
                 str(entry.pages),
                 str(entry.images),
                 str(entry.needs_label),

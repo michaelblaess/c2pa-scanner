@@ -10,6 +10,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
 from c2pa_scanner.i18n import t
+from c2pa_scanner.text_safety import clean, plain_text
 
 
 class C2paDetailsScreen(ModalScreen[None]):
@@ -32,11 +33,11 @@ class C2paDetailsScreen(ModalScreen[None]):
     def __init__(self, title: str, manifest_json: str | None) -> None:
         super().__init__()
         self._title = title
-        self._json = manifest_json
+        self._json = clean(manifest_json, keep_lines=True) if manifest_json else None
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static(t("details.title", name=self._title), id="c2pa-title")
+            yield Static(plain_text(t("details.title", name=self._title)), id="c2pa-title")
             with VerticalScroll(id="c2pa-scroll"):
                 yield Static(
                     self._json or t("details.empty"),

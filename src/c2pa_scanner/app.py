@@ -48,11 +48,16 @@ from c2pa_scanner.infrastructure.c2pa_reader import (
     C2paUnavailableError,
     ensure_c2pa_available,
 )
+from c2pa_scanner.infrastructure.fetch import IMAGE_LIMIT, ResponseTooLargeError, fetch
 from c2pa_scanner.infrastructure.history import HistoryEntry, HistoryStore
 from c2pa_scanner.infrastructure.settings import CRASH_LOG_NAME, JsonSettingsStore
+from c2pa_scanner.infrastructure.urls import web_url
+from c2pa_scanner.services.byte_cache import ByteCache
 from c2pa_scanner.services.preview_service import PreviewService
 from c2pa_scanner.services.sitemap_scan import SitemapScanService
+from c2pa_scanner.text_safety import clean, plain_text
 from c2pa_scanner.widgets.findings_table import FindingsTable, ResultsDataTable
+from c2pa_scanner.widgets.plain_log_panel import PlainLogPanel
 from c2pa_scanner.widgets.preview_panel import PreviewPanel
 
 _USER_AGENT = "Mozilla/5.0 (c2pa-scanner)"
@@ -134,7 +139,7 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
             str(last) if isinstance(last, str) and last else None
         )
         self._history = HistoryStore()
-        self._preview_cache: dict[str, bytes] = {}
+        self._preview_cache = ByteCache()
         self._pages = 0
         self._scanning = False
         self._phase = ""
@@ -206,7 +211,7 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
                     classes="" if self._page_preview else "hidden",
                 )
         yield HorizontalSplitter(target_id="main", min_size=8, id="logsplit")
-        yield LogPanel(lang=current_language(), export_name="c2pa-scanner", id="log")
+        yield PlainLogPanel(lang=current_language(), export_name="c2pa-scanner", id="log")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -298,6 +303,7 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         table = self.query_one("#results", FindingsTable)
         table.scanning = True
         table.clear_findings()
+        self._preview_cache.clear()
         self._pages = 0
         self._phase = "pages"
         self._prog_done = 0
@@ -362,7 +368,9 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
             )
         except Exception as exc:  # noqa: BLE001 - Fehler dem User zeigen, nicht crashen
             self.post_message(LogMessage.error(t("log.scan_error", error=exc)))
-            self.notify(t("notify.scan_failed", error=exc), severity="error")
+            self.notify(
+                clean(t("notify.scan_failed", error=exc)), severity="error", markup=False
+            )
             self._end_scan(table)
             return
 
@@ -546,9 +554,13 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
                     verify=False, follow_redirects=True, timeout=15.0,
                     headers={"User-Agent": _USER_AGENT}, proxy=self._proxy.strip() or None,
                 ) as client:
-                    response = await client.get(image_url)
+                    response = await fetch(client, image_url, IMAGE_LIMIT)
                     response.raise_for_status()
                     data = response.content
+            except ResponseTooLargeError as exc:
+                self.post_message(
+                    LogMessage.warning(t("log.image_failed", reason=exc, url=image_url))
+                )
             except Exception:  # noqa: BLE001 - der Aufrufer meldet den Fehlschlag
                 data = None
             if data is not None:
@@ -610,13 +622,13 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         try:
             Path(target).write_bytes(data)
         except OSError as exc:
-            self.notify(t("notify.save_failed", error=exc), severity="error")
+            self.notify(t("notify.save_failed", error=exc), severity="error", markup=False)
             return
         self.post_message(
             LogMessage.success(t("log.synthid_saved", path=target, url=SYNTHID_DETECTOR_URL))
         )
         if webbrowser.open(SYNTHID_DETECTOR_URL):
-            self.notify(t("notify.synthid_opened", name=Path(target).name))
+            self.notify(t("notify.synthid_opened", name=Path(target).name), markup=False)
         else:
             self.notify(
                 t("notify.browser_failed", url=SYNTHID_DETECTOR_URL), severity="warning"
@@ -717,12 +729,14 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         try:
             dest = create_test_image(target)
         except Exception as exc:  # noqa: BLE001 - Fehler dem User zeigen, nicht crashen
-            self.call_from_thread(self.notify, f"Fehler beim Erstellen: {exc}", severity="error")
+            self.call_from_thread(
+                self.notify, f"Fehler beim Erstellen: {exc}", severity="error", markup=False
+            )
             return
         self.call_from_thread(
             self.post_message, LogMessage.success(t("log.testimage_created", path=dest))
         )
-        self.call_from_thread(self.notify, f"Testbild erstellt: {dest.name}")
+        self.call_from_thread(self.notify, f"Testbild erstellt: {dest.name}", markup=False)
 
     # --- Log / Settings / About --------------------------------------------
 
@@ -802,10 +816,10 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         try:
             Path(target).write_text(content, encoding="utf-8")
         except OSError as exc:
-            self.notify(t("notify.save_failed", error=exc), severity="error")
+            self.notify(t("notify.save_failed", error=exc), severity="error", markup=False)
             return
         self.post_message(LogMessage.success(t("log.json_export", path=target)))
-        self.notify(t("notify.exported", name=Path(target).name))
+        self.notify(t("notify.exported", name=Path(target).name), markup=False)
 
     def action_export_jira(self) -> None:
         findings = self._shown_findings()
@@ -950,6 +964,18 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
 
     # --- Helpers ------------------------------------------------------------
 
+    def link_markup(self, text: str, target: str) -> str:
+        """Macht nur http(s)-Adressen klickbar und maskiert den sichtbaren Text.
+
+        Das Mixin oeffnet alles andere mit dem Standardprogramm des Betriebssystems.
+        """
+        # Textual erkennt "[" nur ohne Backslash davor als Tag. Ein Backslash am Ende
+        # wuerde das schliessende Tag maskieren, darum das Leerzeichen.
+        label = clean(text).replace("[", "\\[")
+        if label.endswith("\\"):
+            label += " "
+        return str(super().link_markup(label, target)) if web_url(target) else label
+
     @staticmethod
     def _display_sitemap(sitemap: str | None) -> str:
         if not sitemap:
@@ -967,8 +993,8 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         text = f"Sitemap: {self._display_sitemap(self._sitemap)}"
         with contextlib.suppress(Exception):
             title = header.query_one("#info-title", Static)
-            title.update(text)
-            title.tooltip = self._sitemap or None
+            title.update(plain_text(text))
+            title.tooltip = plain_text(self._sitemap) if self._sitemap else None
 
     @staticmethod
     def _read_int(settings: dict[str, object], key: str, default: int) -> int:

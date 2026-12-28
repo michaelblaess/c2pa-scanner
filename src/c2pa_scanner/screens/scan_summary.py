@@ -11,6 +11,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
 from c2pa_scanner.i18n import t
+from c2pa_scanner.text_safety import clean
 
 
 class ScanSummaryScreen(ModalScreen[None]):
@@ -72,7 +73,7 @@ class ScanSummaryScreen(ModalScreen[None]):
     def _build(self) -> Text:
         text = Text()
         text.append(t("summary.sitemap"), style="bold")
-        text.append(f"{self._sitemap}\n\n")
+        text.append(f"{clean(self._sitemap)}\n\n")
         self._row(text, t("summary.pages"), str(self._pages))
         self._row(text, t("summary.images"), str(self._images))
         self._row(

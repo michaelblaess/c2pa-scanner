@@ -11,14 +11,42 @@ einem eigenen Bot-Namen auf.
 
 from __future__ import annotations
 
-import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from urllib.parse import urlparse, urlunparse
 
 import httpx
 
+from c2pa_scanner.i18n import t
+from c2pa_scanner.infrastructure.fetch import ROBOTS_LIMIT, fetch, is_truncated
 
-def _compile_pattern(pattern: str) -> re.Pattern[str]:
-    """Uebersetzt ein robots-Pfadmuster in eine Regex.
+
+@dataclass(frozen=True)
+class _PathPattern:
+    """Pfadmuster, an den Sternchen zerlegt. Der Abgleich kommt ohne Regex und damit
+    ohne Backtracking aus - Muster und Pfad stammen beide vom gescannten Server."""
+
+    parts: tuple[str, ...]
+    anchored_end: bool
+
+    def matches(self, path: str) -> bool:
+        first, *rest = self.parts
+        if not path.startswith(first):
+            return False
+        position = len(first)
+        if not rest:
+            return not self.anchored_end or position == len(path)
+        last = rest.pop() if self.anchored_end else ""
+        for part in rest:
+            found = path.find(part, position)
+            if found < 0:
+                return False
+            position = found + len(part)
+        return len(path) - len(last) >= position and path.endswith(last)
+
+
+def _compile_pattern(pattern: str) -> _PathPattern:
+    """Zerlegt ein robots-Pfadmuster fuer den Abgleich.
 
     Der Standard (RFC 9309) kennt zwei Sonderzeichen: `*` fuer eine beliebige
     Zeichenfolge und `$` am Ende fuer "Pfad endet hier". Ohne diese Behandlung
@@ -30,12 +58,11 @@ def _compile_pattern(pattern: str) -> re.Pattern[str]:
         Pfadmuster aus einer Disallow-/Allow-Zeile.
 
     Returns:
-        Kompilierte Regex, die am Pfadanfang ankert.
+        Muster, das am Pfadanfang ankert.
     """
     anchored_end = pattern.endswith("$")
     raw = pattern[:-1] if anchored_end else pattern
-    body = "".join(".*" if char == "*" else re.escape(char) for char in raw)
-    return re.compile(f"^{body}$" if anchored_end else f"^{body}")
+    return _PathPattern(tuple(raw.split("*")), anchored_end)
 
 
 class RobotsChecker:
@@ -44,10 +71,15 @@ class RobotsChecker:
     def __init__(self) -> None:
         # (Musterlaenge, kompiliertes Muster, erlaubt) - die Laenge entscheidet,
         # welche Regel bei mehreren Treffern gewinnt (spezifischste zuerst).
-        self._rules: list[tuple[int, re.Pattern[str], bool]] = []
+        self._rules: list[tuple[int, _PathPattern, bool]] = []
         self._loaded = False
 
-    async def load(self, client: httpx.AsyncClient, base_url: str) -> None:
+    async def load(
+        self,
+        client: httpx.AsyncClient,
+        base_url: str,
+        on_log: Callable[[str], None] | None = None,
+    ) -> None:
         """Laedt die robots.txt zur angegebenen URL.
 
         Nicht erreichbar oder kein 200 = keine Regeln = alles erlaubt. Das ist
@@ -59,13 +91,21 @@ class RobotsChecker:
             Bereits konfigurierter httpx-Client (Proxy/Timeout/Header).
             base_url:
             Beliebige URL der Zieldomain; daraus wird /robots.txt abgeleitet.
+            on_log:
+            Bekommt eine Meldung, wenn die Datei zu gross ist und gekuerzt wurde.
         """
         parsed = urlparse(base_url)
         robots_url = urlunparse((parsed.scheme, parsed.netloc, "/robots.txt", "", "", ""))
         try:
-            response = await client.get(robots_url)
+            response = await fetch(client, robots_url, ROBOTS_LIMIT, truncate=True)
             if response.status_code == 200:
-                self._parse(response.text)
+                text = response.text
+                if is_truncated(response):
+                    # Die letzte Zeile ist angeschnitten und waere eine falsche Regel.
+                    text = text.rpartition("\n")[0]
+                    if on_log is not None:
+                        on_log(t("log.robots_truncated", limit=ROBOTS_LIMIT // (1024 * 1024)))
+                self._parse(text)
         except Exception:  # noqa: BLE001 - robots.txt ist optional
             pass
         self._loaded = True
@@ -114,7 +154,7 @@ class RobotsChecker:
         best_length = -1
         allowed = True
         for length, pattern, rule_allows in self._rules:
-            if not pattern.search(path):
+            if not pattern.matches(path):
                 continue
             if length > best_length or (length == best_length and rule_allows):
                 best_length = length

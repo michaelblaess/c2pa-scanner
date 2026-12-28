@@ -16,6 +16,17 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from c2pa_scanner.i18n import t
+from c2pa_scanner.infrastructure.fetch import (
+    ROBOTS_LIMIT,
+    SITEMAP_LIMIT,
+    ResponseTooLargeError,
+    fetch,
+    is_truncated,
+)
+from c2pa_scanner.infrastructure.urls import web_url
+
+# Zum Erkennen einer Sitemap reicht der Anfang der Antwort.
+_PROBE_LIMIT = 64 * 1024
 
 # Typische Sitemap-Pfade fuer die Auto-Discovery (in Prioritaetsreihenfolge).
 _COMMON_SITEMAP_PATHS = (
@@ -45,12 +56,26 @@ def _origin(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, "", "", ""))
 
 
-async def _fetch_text(client: httpx.AsyncClient, source: str) -> str:
+async def _fetch_text(client: httpx.AsyncClient, url: str) -> str:
+    response = await fetch(client, url, SITEMAP_LIMIT)
+    response.raise_for_status()
+    return response.text
+
+
+async def _read_source(client: httpx.AsyncClient, source: str) -> str:
+    """Liest die Eingabe des Anwenders - nur sie darf eine lokale Datei sein."""
     if _is_url(source):
-        response = await client.get(source)
-        response.raise_for_status()
-        return response.text
+        return await _fetch_text(client, source)
     return Path(source).read_text(encoding="utf-8")
+
+
+def _web_urls(locs: list[str], on_log: Callable[[str], None] | None) -> list[str]:
+    """Behaelt nur gueltige http(s)-Adressen und meldet, wie viele wegfallen."""
+    urls = [url for loc in locs if (url := web_url(loc)) is not None]
+    skipped = len(locs) - len(urls)
+    if skipped and on_log is not None:
+        on_log(t("log.locs_skipped", count=skipped))
+    return urls
 
 
 def parse_sitemap(xml_text: str) -> tuple[list[str], list[str]]:
@@ -79,8 +104,8 @@ def _parse_robots_sitemaps(robots_text: str) -> list[str]:
     for line in robots_text.splitlines():
         stripped = line.strip()
         if stripped.lower().startswith("sitemap:"):
-            url = stripped[len("sitemap:") :].strip()
-            if url:
+            url = web_url(stripped[len("sitemap:") :])
+            if url is not None:
                 urls.append(url)
     return urls
 
@@ -88,7 +113,7 @@ def _parse_robots_sitemaps(robots_text: str) -> list[str]:
 async def _is_valid_sitemap(client: httpx.AsyncClient, url: str) -> bool:
     """Prueft, ob eine URL echtes Sitemap-XML liefert (nicht z.B. eine HTML-404)."""
     try:
-        response = await client.get(url)
+        response = await fetch(client, url, _PROBE_LIMIT, truncate=True)
     except Exception:  # noqa: BLE001 - unerreichbarer Kandidat gilt als ungueltig
         return False
     if response.status_code != 200:
@@ -119,8 +144,10 @@ async def discover_sitemap(
 
     # Phase 1: robots.txt nach Sitemap-Eintraegen durchsuchen.
     try:
-        response = await client.get(f"{origin}/robots.txt")
+        response = await fetch(client, f"{origin}/robots.txt", ROBOTS_LIMIT, truncate=True)
         if response.status_code == 200:
+            if is_truncated(response):
+                log(t("log.robots_truncated", limit=ROBOTS_LIMIT // (1024 * 1024)))
             for candidate in _parse_robots_sitemaps(response.text):
                 if await _is_valid_sitemap(client, candidate):
                     log(t("sitemap.found_robots", url=candidate))
@@ -159,27 +186,31 @@ async def load_sitemap(
         source = await discover_sitemap(client, source, on_log)
 
     try:
-        text = await _fetch_text(client, source)
+        text = await _read_source(client, source)
         pages, nested = parse_sitemap(text)
     except ET.ParseError:
         # Eine .xml-URL, die doch kein Sitemap-XML ist -> noch die Discovery versuchen.
         if not _is_url(source):
             raise
         source = await discover_sitemap(client, source, on_log)
-        text = await _fetch_text(client, source)
+        text = await _read_source(client, source)
         pages, nested = parse_sitemap(text)
 
     if on_resolved is not None:
         on_resolved(source)
 
-    result = list(pages)
-    for sitemap_url in nested[:max_nested]:
+    result = _web_urls(pages, on_log)
+    for sitemap_url in _web_urls(nested, on_log)[:max_nested]:
         try:
             sub_text = await _fetch_text(client, sitemap_url)
             sub_pages, _ = parse_sitemap(sub_text)
-            result.extend(sub_pages)
-        except Exception:  # noqa: BLE001 - eine kaputte Unter-Sitemap darf nicht alles killen
-            continue
+            result.extend(_web_urls(sub_pages, on_log))
+        except Exception as exc:  # noqa: BLE001 - eine kaputte Unter-Sitemap darf nicht alles killen
+            if on_log is not None:
+                reason = (
+                    str(exc) if isinstance(exc, ResponseTooLargeError) else type(exc).__name__
+                )
+                on_log(t("log.nested_failed", reason=reason, url=sitemap_url))
 
     seen: set[str] = set()
     unique: list[str] = []

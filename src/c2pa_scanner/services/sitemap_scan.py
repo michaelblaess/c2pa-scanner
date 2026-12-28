@@ -12,6 +12,7 @@ from c2pa_scanner.domain.models import ImageFinding, Verdict
 from c2pa_scanner.i18n import t
 from c2pa_scanner.infrastructure.browser import PageRenderer
 from c2pa_scanner.infrastructure.c2pa_reader import image_size, read_provenance
+from c2pa_scanner.infrastructure.fetch import IMAGE_LIMIT, ResponseTooLargeError, fetch
 from c2pa_scanner.infrastructure.rate_limit import RateLimiter
 from c2pa_scanner.infrastructure.robots import RobotsChecker
 from c2pa_scanner.infrastructure.sitemap import load_sitemap
@@ -34,6 +35,8 @@ def _failure_reason(exc: Exception) -> str:
         return t("error.connect")
     if isinstance(exc, httpx.ProxyError):
         return t("error.proxy")
+    if isinstance(exc, ResponseTooLargeError):
+        return str(exc)
     return type(exc).__name__
 
 
@@ -130,8 +133,14 @@ class SitemapScanService:
             # Seite ausliefern darf, liefert das Bild ohnehin mit aus.
             if respect_robots:
                 robots = RobotsChecker()
-                await robots.load(client, pages[0] if pages else source)
-                allowed = [url for url in pages if robots.is_allowed(url)]
+                await robots.load(client, pages[0] if pages else source, on_log)
+                # Im Thread: viele Regeln mal viele Seiten hielten sonst die Oberflaeche an.
+                allowed = await asyncio.to_thread(
+                    lambda: [url for url in pages if self._cancelled or robots.is_allowed(url)]
+                )
+                if self._cancelled:
+                    on_log(t("log.scan_cancelled"))
+                    return
                 blocked = len(pages) - len(allowed)
                 if blocked:
                     on_log(t("log.robots_blocked", blocked=blocked, total=len(pages)))
@@ -244,7 +253,7 @@ class SitemapScanService:
         self, client: httpx.AsyncClient, image_url: str, page_url: str
     ) -> ImageFinding | None:
         try:
-            response = await client.get(image_url)
+            response = await fetch(client, image_url, IMAGE_LIMIT)
             response.raise_for_status()
             data = response.content
             content_type = response.headers.get("content-type", "")

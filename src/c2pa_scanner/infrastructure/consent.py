@@ -17,6 +17,7 @@ abbrechen.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from typing import Any
 
@@ -28,6 +29,10 @@ _SETTLE_MS = 1500
 
 # Abstand der Versuche waehrend des Wartens.
 _POLL_MS = 200
+
+# Zuschlag fuer die Skriptaufrufe selbst: page.evaluate hat kein eigenes Zeitlimit,
+# ein Seitenskript koennte den Lauf sonst beliebig lange aufhalten.
+_SCRIPT_BUDGET_MS = 10000
 
 # Gibt es auf der Seite ueberhaupt einen Consent-Manager? Geprueft werden die
 # Skript-URLs und die bekannten Container - beides steht schon im Server-HTML,
@@ -115,21 +120,28 @@ async def accept_consent(page: Any, timeout_ms: int = DEFAULT_TIMEOUT_MS) -> str
         Name des behandelten Managers ("usercentrics", "onetrust", "cookiebot",
         "button") oder ein leerer Text, wenn nichts zu tun war.
     """
+    deadline = (timeout_ms + _SETTLE_MS + _SCRIPT_BUDGET_MS) / 1000
     with contextlib.suppress(Exception):
-        if not await page.evaluate(_EXPECTED_JS):
-            return ""
-
-        waited = 0
-        while True:
-            handled = await _try_accept(page)
-            if handled:
-                await page.wait_for_timeout(_SETTLE_MS)
-                return handled
-            if waited >= timeout_ms:
-                return ""
-            await page.wait_for_timeout(_POLL_MS)
-            waited += _POLL_MS
+        async with asyncio.timeout(deadline):
+            return await _accept(page, timeout_ms)
     return ""
+
+
+async def _accept(page: Any, timeout_ms: int) -> str:
+    """Fragt so lange nach, bis der Manager bereit oder timeout_ms ausgeschoepft ist."""
+    if not await page.evaluate(_EXPECTED_JS):
+        return ""
+
+    waited = 0
+    while True:
+        handled = await _try_accept(page)
+        if handled:
+            await page.wait_for_timeout(_SETTLE_MS)
+            return handled
+        if waited >= timeout_ms:
+            return ""
+        await page.wait_for_timeout(_POLL_MS)
+        waited += _POLL_MS
 
 
 async def _try_accept(page: Any) -> str:

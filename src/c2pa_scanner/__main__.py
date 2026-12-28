@@ -19,6 +19,7 @@ if _is_frozen:
 
 from c2pa_scanner import __author__, __version__  # noqa: E402 - nach dem Browsers-Path-Setup
 from c2pa_scanner.domain.models import ImageFinding, Verdict  # noqa: E402
+from c2pa_scanner.text_safety import clean  # noqa: E402
 
 # Log-Handle offen halten, solange der Prozess laeuft - faulthandler schreibt
 # beim fatalen Signal direkt hinein. Ohne Referenz wuerde der GC es schliessen.
@@ -45,7 +46,8 @@ def _print_findings(findings: list[ImageFinding], pages: int) -> None:
     print("-" * 100)
     for f in findings:
         label = _VERDICT_LABEL.get(f.verdict, f.verdict.value)
-        print(f"{label:<14} {_short_source_type(f.digital_source_type):<40} {f.image_url}")
+        source_type = clean(_short_source_type(f.digital_source_type))
+        print(f"{label:<14} {source_type:<40} {clean(f.image_url)}")
     total = len(findings)
     needs = sum(1 for f in findings if f.verdict.needs_label)
     errors = sum(1 for f in findings if f.verdict is Verdict.ERROR)
@@ -132,14 +134,14 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 args.sitemap,
                 on_pages=lambda n: pages.__setitem__("n", n),
                 on_finding=findings.append,
-                on_log=lambda m: print(m, file=sys.stderr),
+                on_log=lambda m: print(clean(m), file=sys.stderr),
                 render=args.render,
                 respect_robots=not args.ignore_robots,
                 accept_consent=not args.no_consent,
             )
         )
     except Exception as exc:  # noqa: BLE001 - Fehler dem User zeigen
-        print(f"Scan fehlgeschlagen: {exc}", file=sys.stderr)
+        print(f"Scan fehlgeschlagen: {clean(exc)}", file=sys.stderr)
         return 1
     findings.sort(key=lambda f: (0 if f.verdict.needs_label else 1, f.image_url))
     _print_findings(findings, pages["n"])

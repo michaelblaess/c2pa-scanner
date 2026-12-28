@@ -11,6 +11,7 @@ from textual.widgets import Button, Static
 
 from c2pa_scanner.i18n import t
 from c2pa_scanner.infrastructure.proxy_detect import ProxyDetection
+from c2pa_scanner.text_safety import clean
 
 
 class ProxyWarningScreen(ModalScreen[None]):
@@ -36,7 +37,7 @@ class ProxyWarningScreen(ModalScreen[None]):
         with Vertical():
             yield Static(t("proxy.title"), id="title")
             with VerticalScroll():
-                yield Static(t("proxy.body", host=self._detection.host))
+                yield Static(t("proxy.body", host=clean(self._detection.host)), markup=False)
             with Horizontal(id="buttons"):
                 button = Button(t("common.close"), variant="primary", id="proxy-close")
                 button.can_focus = False

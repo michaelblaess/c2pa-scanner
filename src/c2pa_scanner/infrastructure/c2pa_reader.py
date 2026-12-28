@@ -24,8 +24,10 @@ _MAGIC: list[tuple[bytes, str]] = [
 
 _DST_BASE = "http://cv.iptc.org/newscodes/digitalsourcetype/"
 _DST_RE = re.compile(r"digitalsourcetype/([A-Za-z]+)", re.IGNORECASE)
+# Ohne das abschliessende Zeichen im Muster bleibt die Suche linear, geprueft wird es
+# in _creator_tool.
 _CREATORTOOL_RE = re.compile(
-    r"CreatorTool>\s*([^<]+?)\s*<|CreatorTool=[\"']([^\"']+)[\"']", re.IGNORECASE
+    r"CreatorTool>([^<]+)|CreatorTool=[\"']([^\"']+)", re.IGNORECASE
 )
 
 
@@ -143,6 +145,14 @@ def _read_c2pa(data: bytes, mime: str) -> tuple[bool, str | None, str | None]:
     return (True, _find_digital_source_type(parsed), _find_generator(parsed))
 
 
+def _creator_tool(xmp: str) -> str | None:
+    """Liest den XMP CreatorTool, als Element oder als Attribut."""
+    match = _CREATORTOOL_RE.search(xmp)
+    if match is None or match.end() == len(xmp):  # nichts gefunden oder abgeschnitten
+        return None
+    return (match.group(1) or match.group(2)).strip() or None
+
+
 def _read_xmp_exif(data: bytes) -> tuple[str | None, str | None]:
     """Liest digitalSourceType (XMP) und das Tool (XMP CreatorTool / EXIF Software)."""
     from PIL import Image
@@ -158,9 +168,7 @@ def _read_xmp_exif(data: bytes) -> tuple[str | None, str | None]:
                 match = _DST_RE.search(xmp)
                 if match:
                     dst = _DST_BASE + match.group(1)
-                tool = _CREATORTOOL_RE.search(xmp)
-                if tool:
-                    generator = (tool.group(1) or tool.group(2) or "").strip() or None
+                generator = _creator_tool(xmp)
             if generator is None:
                 exif = img.getexif()
                 software = exif.get(305) if exif else None  # 305 = Software

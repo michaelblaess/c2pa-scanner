@@ -21,7 +21,10 @@ from typing import Any
 
 from playwright.async_api import async_playwright
 
+from c2pa_scanner.infrastructure.browser import close_page, sandbox_enabled
 from c2pa_scanner.infrastructure.consent import accept_consent
+from c2pa_scanner.infrastructure.urls import web_url
+from c2pa_scanner.services.byte_cache import ByteCache
 
 # Fortschritts-Callback: bekommt einen Phasen-Schluessel ("navigate",
 # "consent", "render", "capture"), den die UI uebersetzt und anzeigt.
@@ -36,6 +39,11 @@ CACHE_DIR = Path.home() / ".c2pa-scanner" / "preview-cache"
 # TTL-Fallback: nach Ablauf wird der Screenshot neu erzeugt.
 _TTL_SECONDS = 14 * 24 * 3600
 
+# Fristen fuer das Durchscrollen und fuer die ganze Aufnahme: page.evaluate hat kein
+# eigenes Zeitlimit, und die Seite bestimmt ihre Hoehe selbst.
+_LAZY_SECONDS = 60.0
+_CAPTURE_SECONDS = 120.0
+
 
 class PreviewService:
     """Erzeugt Full-Page-Seiten-Screenshots ueber eine eigene Playwright-Instanz."""
@@ -49,7 +57,7 @@ class PreviewService:
     ) -> None:
         self._playwright: Any = None
         self._browser: Any = None
-        self._mem: dict[str, bytes] = {}
+        self._mem = ByteCache()
         self._lock = asyncio.Lock()
         self._cache_dir = cache_dir or CACHE_DIR
         self._ttl = ttl_seconds
@@ -77,6 +85,9 @@ class PreviewService:
         Returns:
             PNG-Bilddaten oder None, wenn der Screenshot fehlschlaegt.
         """
+        if web_url(url) is None:
+            return None
+
         # Das Consent-Verhalten gehoert in den Schluessel: mit und ohne bestaetigtes
         # Banner sieht dieselbe Seite verschieden aus. Nebeneffekt und ausdruecklich
         # gewollt - Aufnahmen aus der Zeit, als das Banner stehen blieb, werden nicht
@@ -100,15 +111,16 @@ class PreviewService:
                 browser = await self._ensure_browser()
                 page = await browser.new_page(viewport=_VIEWPORT, ignore_https_errors=True)
                 try:
-                    self._emit(on_phase, "navigate")
-                    await page.goto(url, wait_until="load", timeout=20000)
-                    await self._prepare_page(page, on_phase)
-                    if image_url:
-                        await self._scroll_to_image(page, image_url)
-                    self._emit(on_phase, "capture")
-                    data: bytes = await page.screenshot(type="png")
+                    async with asyncio.timeout(_CAPTURE_SECONDS):
+                        self._emit(on_phase, "navigate")
+                        await page.goto(url, wait_until="load", timeout=20000)
+                        await self._prepare_page(page, on_phase)
+                        if image_url:
+                            await self._scroll_to_image(page, image_url)
+                        self._emit(on_phase, "capture")
+                        data: bytes = await page.screenshot(type="png")
                 finally:
-                    await page.close()
+                    await close_page(page)
             except Exception:  # noqa: BLE001 - Vorschau darf nie crashen
                 return None
 
@@ -150,7 +162,9 @@ class PreviewService:
             self._emit(on_phase, "consent")
             await accept_consent(page)
         self._emit(on_phase, "render")
-        await self._trigger_lazy_loading(page)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(_LAZY_SECONDS):
+                await self._trigger_lazy_loading(page)
 
     @staticmethod
     async def _trigger_lazy_loading(page: Any) -> None:
@@ -227,7 +241,8 @@ class PreviewService:
             self._playwright = await async_playwright().start()
             self._browser = await self._playwright.chromium.launch(
                 headless=True,
-                args=["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox"],
+                args=["--disable-gpu", "--disable-dev-shm-usage"],
+                chromium_sandbox=sandbox_enabled(),
                 proxy={"server": self._proxy} if self._proxy else None,
             )
         return self._browser

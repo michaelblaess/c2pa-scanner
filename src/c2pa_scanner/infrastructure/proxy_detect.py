@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from c2pa_scanner.infrastructure.fetch import SITEMAP_LIMIT, fetch
+
 
 @dataclass(frozen=True)
 class ProxyDetection:
@@ -49,7 +51,7 @@ async def probe_proxy(
         async with httpx.AsyncClient(
             timeout=timeout, follow_redirects=True, verify=False, proxy=proxy.strip() or None
         ) as client:
-            response = await client.get(start_url)
+            response = await fetch(client, start_url, SITEMAP_LIMIT, truncate=True)
     except Exception:  # noqa: BLE001 - Netzwerkfehler ist kein Proxy-Urteil
         return None
     if not response.history:

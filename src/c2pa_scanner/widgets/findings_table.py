@@ -17,6 +17,7 @@ from textual_widgets import SearchInputWithHistory
 
 from c2pa_scanner.domain.models import ImageFinding, Verdict
 from c2pa_scanner.i18n import t
+from c2pa_scanner.text_safety import plain_text
 
 _VERDICT_STYLE: dict[Verdict, tuple[str, str]] = {
     Verdict.AI_GENERATED: ("verdict.ai_generated", "bold red"),
@@ -227,10 +228,10 @@ class FindingsTable(Vertical):
         size = f"{finding.width}×{finding.height}" if finding.width and finding.height else "-"
         self.query_one("#results-data", DataTable).add_row(
             Text(label, style=style),
-            herkunft,
-            _url_name(finding.image_url),
+            plain_text(herkunft, no_wrap=True),
+            plain_text(_url_name(finding.image_url), no_wrap=True),
             size,
-            _page_path(finding.page_url),
+            plain_text(_page_path(finding.page_url), no_wrap=True),
             key=str(idx),
         )
 

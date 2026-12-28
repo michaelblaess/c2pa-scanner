@@ -50,7 +50,7 @@ started=$(date +%s)
 
 if ! "$python" -m nuitka --version >/dev/null 2>&1; then
     echo "Nuitka fehlt im venv - installiere..."
-    uv pip install nuitka || { echo "Nuitka-Installation fehlgeschlagen" >&2; exit 1; }
+    uv pip install nuitka==4.4 || { echo "Nuitka-Installation fehlgeschlagen" >&2; exit 1; }
 fi
 
 "$python" -m nuitka \

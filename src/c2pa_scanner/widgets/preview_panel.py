@@ -14,6 +14,8 @@ from textual.containers import VerticalScroll
 from textual.widget import Widget
 from textual.widgets import Static
 
+from c2pa_scanner.text_safety import plain_text
+
 _UPPER_HALF_BLOCK = "▀"
 
 
@@ -100,7 +102,7 @@ class PreviewPanel(Widget):
         yield Static("", id="preview-page", markup=True)
 
     def show_bytes(self, data: bytes | None, title: str, page_url: str = "") -> None:
-        self.query_one("#preview-title", Static).update(title or "Keine Auswahl")
+        self.query_one("#preview-title", Static).update(plain_text(title or "Keine Auswahl"))
         self._update_page_link(page_url)
         if data is None:
             self._clear()
@@ -126,7 +128,7 @@ class PreviewPanel(Widget):
         if callable(link):
             page.update(f"Seite: {link(page_url, page_url)}")
         else:
-            page.update(f"Seite: {page_url}")
+            page.update(plain_text(f"Seite: {page_url}"))
 
     def _clear(self) -> None:
         if self._widget_cls is not None:
