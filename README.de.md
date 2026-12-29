@@ -122,10 +122,28 @@ c2pa-scanner scan https://www.example.com/sitemap.xml --render --rate-limit 20
 # Cookie-Banner stehen lassen, statt sie zu bestätigen (wirkt nur mit --render)
 c2pa-scanner scan https://www.example.com/sitemap.xml --render --no-consent
 
+# Zertifikatsprüfung nur für diesen Lauf abschalten (Testsysteme mit selbstsigniertem Zertifikat)
+c2pa-scanner scan https://staging.example.com/sitemap.xml --insecure
+c2pa-scanner tui https://staging.example.com/sitemap.xml --insecure
+
 # Signiertes C2PA-Testbild erzeugen (Positiv-Testfall)
 c2pa-scanner make-testimage ./test-ki.jpg
 c2pa-scanner make-testimage ./test-bearbeitet.jpg --edited
 ```
+
+**Zertifikate:** TLS-Zertifikate werden standardmäßig geprüft, und zwar gegen den
+Zertifikatsspeicher des Betriebssystems - damit funktionieren auch Firmenproxys, deren
+Stammzertifikat dort installiert ist. Ein ungültiges oder unbekanntes Zertifikat wird mit einer
+Meldung im Log abgelehnt. Dauerhaft abschalten kannst Du die Prüfung unter
+*Einstellungen -> Netzwerk*, für einen einzelnen Lauf mit `--insecure`, das wird nicht gespeichert.
+Die Einstellung gilt nur für die TUI, `scan` auf der Kommandozeile prüft immer, außer mit
+`--insecure`.
+
+**Chromium-Sandbox unter Linux:** `--render` und die Seiten-Vorschau starten Chromium mit Sandbox.
+Manche Systeme sperren sie, etwa Ubuntu ab 23.10 durch AppArmor. Der Scanner meldet das dann, statt
+ohne Sandbox weiterzumachen. Die
+[Chromium-Dokumentation](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)
+beschreibt die Abhilfen, zum Beispiel mit dem Sandbox-Helfer eines installierten Google Chrome.
 
 ## Wie es funktioniert
 

@@ -12,6 +12,7 @@ import asyncio
 import httpx
 
 from c2pa_scanner.i18n import t
+from c2pa_scanner.infrastructure.tls import CertificateError, is_certificate_error
 
 _MB = 1024 * 1024
 
@@ -42,6 +43,8 @@ async def fetch(
     Raises:
         ResponseTooLargeError:
         Wenn die Antwort groesser ist und truncate nicht gesetzt ist.
+        CertificateError:
+        Wenn das Zertifikat der Gegenstelle abgelehnt wurde.
     """
     request = client.build_request("GET", url)
     try:
@@ -49,6 +52,10 @@ async def fetch(
             return await _fetch(client, request, limit, truncate)
     except TimeoutError as exc:
         raise httpx.ReadTimeout(t("error.timeout"), request=request) from exc
+    except httpx.ConnectError as exc:
+        if is_certificate_error(exc):
+            raise CertificateError from exc
+        raise
 
 
 def is_truncated(response: httpx.Response) -> bool:

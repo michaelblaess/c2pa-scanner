@@ -16,6 +16,7 @@ from c2pa_scanner.infrastructure.fetch import IMAGE_LIMIT, ResponseTooLargeError
 from c2pa_scanner.infrastructure.rate_limit import RateLimiter
 from c2pa_scanner.infrastructure.robots import RobotsChecker
 from c2pa_scanner.infrastructure.sitemap import load_sitemap
+from c2pa_scanner.infrastructure.tls import CertificateError, httpx_verify
 from c2pa_scanner.infrastructure.web import fetch_page_images
 from c2pa_scanner.services.classify import classify
 
@@ -35,6 +36,8 @@ def _failure_reason(exc: Exception) -> str:
         return t("error.connect")
     if isinstance(exc, httpx.ProxyError):
         return t("error.proxy")
+    if isinstance(exc, CertificateError):
+        return t("error.certificate")
     if isinstance(exc, ResponseTooLargeError):
         return str(exc)
     return type(exc).__name__
@@ -95,12 +98,13 @@ class SitemapScanService:
         render: bool = False,
         respect_robots: bool = True,
         accept_consent: bool = True,
+        verify_tls: bool = True,
     ) -> None:
         self._min_size = min_image_size
         self._cancelled = False
         headers = {"User-Agent": _USER_AGENT}
         async with httpx.AsyncClient(
-            verify=False,
+            verify=httpx_verify(verify_tls),
             follow_redirects=True,
             timeout=self._timeout,
             headers=headers,
@@ -113,6 +117,9 @@ class SitemapScanService:
             else:
                 parallel = self._page_concurrency + self._image_concurrency
                 on_log(t("log.rate_off", count=parallel))
+
+            if not verify_tls:
+                on_log(t("log.tls_off"))
 
             # Nur beim Rendern relevant: ohne Browser gibt es kein Banner.
             if render:
@@ -167,6 +174,15 @@ class SitemapScanService:
             skipped = 0
             total_pages = len(pages)
             renderer: PageRenderer | None = None
+            hint_shown = False
+
+            def failure_reason(exc: Exception) -> str:
+                """Der Grund, beim ersten abgelehnten Zertifikat mit einem Hinweis im Log."""
+                nonlocal hint_shown
+                if isinstance(exc, CertificateError) and not hint_shown:
+                    hint_shown = True
+                    on_log(t("error.certificate_hint"))
+                return _failure_reason(exc)
 
             async def check_image(image_url: str, page_url: str) -> None:
                 nonlocal skipped
@@ -176,7 +192,9 @@ class SitemapScanService:
                     if self._cancelled:  # in der Warteschlange abgebrochen
                         return
                     await limiter.acquire()
-                    finding = await self._check_image(client, image_url, page_url)
+                    finding = await self._check_image(
+                        client, image_url, page_url, failure_reason
+                    )
                 if finding is None:  # zu klein -> uebersprungen
                     skipped += 1
                     return
@@ -195,7 +213,7 @@ class SitemapScanService:
                     try:
                         images = await fetch_page_images(client, page_url)
                     except Exception as exc:  # noqa: BLE001 - kaputte Seite darf den Lauf nicht killen
-                        on_log(t("log.page_failed", reason=_failure_reason(exc), url=page_url))
+                        on_log(t("log.page_failed", reason=failure_reason(exc), url=page_url))
                         images = []
                     if renderer is not None:
                         # Hybrid: die per JS ins (Shadow-)DOM gerenderten Bilder
@@ -209,7 +227,7 @@ class SitemapScanService:
                             on_log(
                                 t(
                                     "log.render_failed",
-                                    reason=_failure_reason(exc),
+                                    reason=failure_reason(exc),
                                     url=page_url,
                                 )
                             )
@@ -235,6 +253,7 @@ class SitemapScanService:
                             timeout=self._timeout,
                             proxy=proxy,
                             accept_consent=accept_consent,
+                            verify_tls=verify_tls,
                         )
                     )
                     on_log(t("log.render_active"))
@@ -250,7 +269,11 @@ class SitemapScanService:
                 on_log(f"{skipped} Bilder uebersprungen (schmaler als {self._min_size}px)")
 
     async def _check_image(
-        self, client: httpx.AsyncClient, image_url: str, page_url: str
+        self,
+        client: httpx.AsyncClient,
+        image_url: str,
+        page_url: str,
+        failure_reason: Callable[[Exception], str] = _failure_reason,
     ) -> ImageFinding | None:
         try:
             response = await fetch(client, image_url, IMAGE_LIMIT)
@@ -259,7 +282,7 @@ class SitemapScanService:
             content_type = response.headers.get("content-type", "")
         except Exception as exc:  # noqa: BLE001 - Netzwerkfehler als Finding melden
             return ImageFinding(
-                image_url, page_url, False, None, Verdict.ERROR, _failure_reason(exc)
+                image_url, page_url, False, None, Verdict.ERROR, failure_reason(exc)
             )
         has_c2pa, dst, generator, width, height = await asyncio.to_thread(
             _probe, data, content_type

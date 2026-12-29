@@ -21,14 +21,23 @@ from typing import Any
 
 from playwright.async_api import async_playwright
 
-from c2pa_scanner.infrastructure.browser import close_page, sandbox_enabled
+from c2pa_scanner.infrastructure.browser import (
+    SandboxBlockedError,
+    close_page,
+    goto,
+    launch_chromium,
+)
 from c2pa_scanner.infrastructure.consent import accept_consent
+from c2pa_scanner.infrastructure.tls import CertificateError
 from c2pa_scanner.infrastructure.urls import web_url
 from c2pa_scanner.services.byte_cache import ByteCache
 
 # Fortschritts-Callback: bekommt einen Phasen-Schluessel ("navigate",
 # "consent", "render", "capture"), den die UI uebersetzt und anzeigt.
 PhaseCallback = Callable[[str], None]
+
+# Bekommt eine fertige Meldung, wenn der Anwender die Ursache beheben kann.
+ErrorCallback = Callable[[str], None]
 
 # Viewport-Breite fuer das Rendern; die Hoehe bestimmt full_page selbst.
 _VIEWPORT = {"width": 1280, "height": 900}
@@ -54,6 +63,7 @@ class PreviewService:
         ttl_seconds: int = _TTL_SECONDS,
         proxy: str = "",
         accept_consent: bool = True,
+        verify_tls: bool = True,
     ) -> None:
         self._playwright: Any = None
         self._browser: Any = None
@@ -63,9 +73,14 @@ class PreviewService:
         self._ttl = ttl_seconds
         self._proxy = proxy.strip()
         self._accept_consent = accept_consent
+        self._verify_tls = verify_tls
 
     async def capture(
-        self, url: str, image_url: str = "", on_phase: PhaseCallback | None = None
+        self,
+        url: str,
+        image_url: str = "",
+        on_phase: PhaseCallback | None = None,
+        on_error: ErrorCallback | None = None,
     ) -> bytes | None:
         """Liefert einen Viewport-Screenshot der Seite, zum Bild gescrollt.
 
@@ -81,6 +96,9 @@ class PreviewService:
             on_phase:
                 Optionaler Callback je Schritt ("navigate", "consent",
                 "render", "capture"); bei Cache-Treffern NICHT gerufen.
+            on_error:
+                Optionaler Callback fuer ein abgelehntes Zertifikat und eine
+                gesperrte Chromium-Sandbox.
 
         Returns:
             PNG-Bilddaten oder None, wenn der Screenshot fehlschlaegt.
@@ -92,7 +110,12 @@ class PreviewService:
         # Banner sieht dieselbe Seite verschieden aus. Nebeneffekt und ausdruecklich
         # gewollt - Aufnahmen aus der Zeit, als das Banner stehen blieb, werden nicht
         # mehr getroffen und der Fehler klebt nicht wochenlang im Zwischenspeicher.
-        key = f"{url}\n{image_url}\nconsent={int(self._accept_consent)}"
+        # Ebenso die Zertifikatspruefung: eine ungeprueft geladene Seite darf nicht als
+        # geprueft gelten.
+        key = (
+            f"{url}\n{image_url}\nconsent={int(self._accept_consent)}"
+            f"\ntls={int(self._verify_tls)}"
+        )
         cached = self._mem.get(key)
         if cached is not None:
             return cached
@@ -109,11 +132,13 @@ class PreviewService:
 
             try:
                 browser = await self._ensure_browser()
-                page = await browser.new_page(viewport=_VIEWPORT, ignore_https_errors=True)
+                page = await browser.new_page(
+                    viewport=_VIEWPORT, ignore_https_errors=not self._verify_tls
+                )
                 try:
                     async with asyncio.timeout(_CAPTURE_SECONDS):
                         self._emit(on_phase, "navigate")
-                        await page.goto(url, wait_until="load", timeout=20000)
+                        await goto(page, url, wait_until="load", timeout=20000)
                         await self._prepare_page(page, on_phase)
                         if image_url:
                             await self._scroll_to_image(page, image_url)
@@ -121,6 +146,9 @@ class PreviewService:
                         data: bytes = await page.screenshot(type="png")
                 finally:
                     await close_page(page)
+            except (CertificateError, SandboxBlockedError) as exc:
+                self._emit(on_error, str(exc))
+                return None
             except Exception:  # noqa: BLE001 - Vorschau darf nie crashen
                 return None
 
@@ -238,12 +266,12 @@ class PreviewService:
     async def _ensure_browser(self) -> Any:
         """Startet den Sidecar-Browser beim ersten Aufruf."""
         if self._browser is None:
-            self._playwright = await async_playwright().start()
-            self._browser = await self._playwright.chromium.launch(
-                headless=True,
+            if self._playwright is None:
+                self._playwright = await async_playwright().start()
+            self._browser = await launch_chromium(
+                self._playwright,
                 args=["--disable-gpu", "--disable-dev-shm-usage"],
-                chromium_sandbox=sandbox_enabled(),
-                proxy={"server": self._proxy} if self._proxy else None,
+                proxy=self._proxy,
             )
         return self._browser
 

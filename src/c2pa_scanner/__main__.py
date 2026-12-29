@@ -138,6 +138,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 render=args.render,
                 respect_robots=not args.ignore_robots,
                 accept_consent=not args.no_consent,
+                verify_tls=not args.insecure,
             )
         )
     except Exception as exc:  # noqa: BLE001 - Fehler dem User zeigen
@@ -192,7 +193,7 @@ def _preinit_graphics() -> None:
         time.sleep(0.15)
 
 
-def _run_tui(sitemap: str | None) -> int:
+def _run_tui(sitemap: str | None, *, insecure: bool = False) -> int:
     from c2pa_scanner.infrastructure.settings import JsonSettingsStore
 
     # Grafik-Pre-Init nur, wenn die grafische Vorschau (Sixel/TGP) aktiviert ist -
@@ -206,7 +207,7 @@ def _run_tui(sitemap: str | None) -> int:
 
     set_terminal_title(f"c2pa-scanner v{__version__}")
     try:
-        C2paScannerApp(start_sitemap=sitemap).run()
+        C2paScannerApp(start_sitemap=sitemap, insecure=insecure).run()
     finally:
         reset_terminal_title()
         _reset_mouse_tracking()
@@ -270,7 +271,19 @@ def _reset_mouse_tracking() -> None:
 
 
 def _cmd_tui(args: argparse.Namespace) -> int:
-    return _run_tui(args.sitemap)
+    return _run_tui(args.sitemap, insecure=args.insecure)
+
+
+def _add_insecure(parser: argparse.ArgumentParser, default: bool | str) -> None:
+    parser.add_argument(
+        "--insecure",
+        action="store_true",
+        default=default,
+        help=(
+            "TLS-Zertifikate in diesem Lauf nicht pruefen (nur fuer Testsysteme, "
+            "wird nicht gespeichert)"
+        ),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -283,10 +296,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--version", action="version", version=f"c2pa-scanner {__version__}")
+    _add_insecure(parser, False)
     sub = parser.add_subparsers(dest="command", required=False)
 
     p_tui = sub.add_parser("tui", help="Grafische TUI starten (Standard ohne Befehl)")
     p_tui.add_argument("sitemap", nargs="?", help="Optionale Start-Sitemap (URL oder .xml)")
+    # SUPPRESS: sonst ueberschreibt der Unterbefehl ein davor stehendes --insecure.
+    _add_insecure(p_tui, argparse.SUPPRESS)
     p_tui.set_defaults(func=_cmd_tui)
 
     p_scan = sub.add_parser("scan", help="Sitemap crawlen und Bilder auf C2PA/KI pruefen")
@@ -328,6 +344,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Bestaetigung wird der Hinweis ausgegeben und abgebrochen)"
         ),
     )
+    _add_insecure(p_scan, argparse.SUPPRESS)
     p_scan.set_defaults(func=_cmd_scan)
 
     p_make = sub.add_parser("make-testimage", help="Signiertes C2PA-Testbild erzeugen")
@@ -362,7 +379,7 @@ def main() -> int:
     _init_language()
     args = build_parser().parse_args()
     if args.command is None:
-        return _run_tui(None)
+        return _run_tui(None, insecure=args.insecure)
     result: int = args.func(args)
     return result
 

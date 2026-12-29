@@ -25,6 +25,7 @@ dependencies = [
     "Pillow>=10.0",
     "cryptography>=42.0",
     "httpx>=0.25",
+    "truststore>=0.10",
     "playwright>=1.40",
     "textual>=0.80",
     "rich>=13.0",

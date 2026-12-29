@@ -51,6 +51,7 @@ from c2pa_scanner.infrastructure.c2pa_reader import (
 from c2pa_scanner.infrastructure.fetch import IMAGE_LIMIT, ResponseTooLargeError, fetch
 from c2pa_scanner.infrastructure.history import HistoryEntry, HistoryStore
 from c2pa_scanner.infrastructure.settings import CRASH_LOG_NAME, JsonSettingsStore
+from c2pa_scanner.infrastructure.tls import CertificateError, httpx_verify
 from c2pa_scanner.infrastructure.urls import web_url
 from c2pa_scanner.services.byte_cache import ByteCache
 from c2pa_scanner.services.preview_service import PreviewService
@@ -103,7 +104,7 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         Binding("q,Q", "quit", "placeholder", key_display="q"),
     ]
 
-    def __init__(self, start_sitemap: str | None = None) -> None:
+    def __init__(self, start_sitemap: str | None = None, *, insecure: bool = False) -> None:
         super().__init__()
         self.crash_guard_lang = current_language()
         register_all(self)
@@ -118,6 +119,10 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         if isinstance(theme, str) and theme in self.available_themes:
             self.theme = theme
         self._proxy = str(settings.get("proxy_url", ""))
+        # Nur ein ausdrueckliches false schaltet die Zertifikatspruefung ab. --insecure gilt
+        # fuer diesen Lauf und bleibt deshalb getrennt von der gespeicherten Einstellung.
+        self._verify_tls_setting = settings.get("verify_tls", True) is not False
+        self._insecure = insecure
         self._graphics_pref = bool(settings.get("graphics_preview", False))
         self._render = bool(settings.get("browser_render", False))
         self._respect_robots = bool(settings.get("respect_robots", True))
@@ -286,6 +291,11 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
 
     # --- Scan ---------------------------------------------------------------
 
+    @property
+    def _verify_tls(self) -> bool:
+        """Zertifikatspruefung in diesem Lauf."""
+        return self._verify_tls_setting and not self._insecure
+
     def action_scan(self) -> None:
         if self._sitemap is None:
             self.notify(t("notify.no_sitemap"),
@@ -365,6 +375,7 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
                 render=self._render,
                 respect_robots=self._respect_robots,
                 accept_consent=self._accept_consent,
+                verify_tls=self._verify_tls,
             )
         except Exception as exc:  # noqa: BLE001 - Fehler dem User zeigen, nicht crashen
             self.post_message(LogMessage.error(t("log.scan_error", error=exc)))
@@ -432,7 +443,12 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
             return False
         from c2pa_scanner.infrastructure.proxy_detect import probe_proxy
 
-        detection = await probe_proxy(sitemap, proxy=self._proxy, timeout=float(self._timeout))
+        detection = await probe_proxy(
+            sitemap,
+            proxy=self._proxy,
+            timeout=float(self._timeout),
+            verify_tls=self._verify_tls,
+        )
         if detection is None:
             return False
         from c2pa_scanner.screens.proxy_warning import ProxyWarningScreen
@@ -529,7 +545,9 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         panel = self.query_one("#page-preview", PreviewPanel)
         if self._preview_service is None:
             self._preview_service = PreviewService(
-                proxy=self._proxy, accept_consent=self._accept_consent
+                proxy=self._proxy,
+                accept_consent=self._accept_consent,
+                verify_tls=self._verify_tls,
             )
         phases = {
             "navigate": "Seite laden ...",
@@ -541,8 +559,13 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         def on_phase(phase: str) -> None:
             panel.show_bytes(None, f"Bitte warten - {phases.get(phase, phase)}", page_url)
 
+        def on_error(message: str) -> None:
+            self.post_message(LogMessage.warning(message))
+
         panel.show_bytes(None, "Bitte warten ...", page_url)
-        data = await self._preview_service.capture(page_url, image_url, on_phase=on_phase)
+        data = await self._preview_service.capture(
+            page_url, image_url, on_phase=on_phase, on_error=on_error
+        )
         panel.show_bytes(data, "" if data else "Vorschau fehlgeschlagen", page_url)
 
     async def _fetch_image(self, image_url: str) -> bytes | None:
@@ -551,13 +574,13 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         if data is None:
             try:
                 async with httpx.AsyncClient(
-                    verify=False, follow_redirects=True, timeout=15.0,
+                    verify=httpx_verify(self._verify_tls), follow_redirects=True, timeout=15.0,
                     headers={"User-Agent": _USER_AGENT}, proxy=self._proxy.strip() or None,
                 ) as client:
                     response = await fetch(client, image_url, IMAGE_LIMIT)
                     response.raise_for_status()
                     data = response.content
-            except ResponseTooLargeError as exc:
+            except (ResponseTooLargeError, CertificateError) as exc:
                 self.post_message(
                     LogMessage.warning(t("log.image_failed", reason=exc, url=image_url))
                 )
@@ -913,13 +936,17 @@ class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # 
         if new_settings is None:
             return
         self._persist(new_settings)
-        old_proxy, old_consent = self._proxy, self._accept_consent
+        old = (self._proxy, self._accept_consent, self._verify_tls)
         self._proxy = str(new_settings.get("proxy_url", self._proxy))
         self._accept_consent = bool(new_settings.get("accept_consent", self._accept_consent))
-        # Der Vorschau-Browser wird einmal gestartet und offen gehalten; Proxy und
-        # Consent-Verhalten stecken in dieser Instanz. Bei Aenderung also verwerfen,
-        # sonst arbeitet die Vorschau bis zum Neustart mit den alten Werten weiter.
-        if (old_proxy, old_consent) != (self._proxy, self._accept_consent):
+        self._verify_tls_setting = (
+            new_settings.get("verify_tls", self._verify_tls_setting) is not False
+        )
+        # Der Vorschau-Browser wird einmal gestartet und offen gehalten; Proxy,
+        # Consent-Verhalten und Zertifikatspruefung stecken in dieser Instanz. Bei
+        # Aenderung also verwerfen, sonst arbeitet die Vorschau bis zum Neustart mit den
+        # alten Werten weiter.
+        if old != (self._proxy, self._accept_consent, self._verify_tls):
             self._reset_preview_service()
         self._min_size = max(0, self._read_int(new_settings, "min_image_size", self._min_size))
         self._concurrency = max(1, self._read_int(new_settings, "concurrency", self._concurrency))

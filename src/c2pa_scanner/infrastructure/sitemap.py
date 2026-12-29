@@ -23,6 +23,7 @@ from c2pa_scanner.infrastructure.fetch import (
     fetch,
     is_truncated,
 )
+from c2pa_scanner.infrastructure.tls import CertificateError
 from c2pa_scanner.infrastructure.urls import web_url
 
 # Zum Erkennen einer Sitemap reicht der Anfang der Antwort.
@@ -111,9 +112,16 @@ def _parse_robots_sitemaps(robots_text: str) -> list[str]:
 
 
 async def _is_valid_sitemap(client: httpx.AsyncClient, url: str) -> bool:
-    """Prueft, ob eine URL echtes Sitemap-XML liefert (nicht z.B. eine HTML-404)."""
+    """Prueft, ob eine URL echtes Sitemap-XML liefert (nicht z.B. eine HTML-404).
+
+    Raises:
+        CertificateError:
+            Wenn das Zertifikat abgelehnt wurde.
+    """
     try:
         response = await fetch(client, url, _PROBE_LIMIT, truncate=True)
+    except CertificateError:
+        raise
     except Exception:  # noqa: BLE001 - unerreichbarer Kandidat gilt als ungueltig
         return False
     if response.status_code != 200:
@@ -133,7 +141,18 @@ async def discover_sitemap(
     Raises:
         ValueError:
             Wenn keine Sitemap gefunden wird.
+        CertificateError:
+            Wenn keine gefunden wird und dabei ein Zertifikat abgelehnt wurde.
     """
+    rejected: CertificateError | None = None
+
+    async def is_valid(url: str) -> bool:
+        nonlocal rejected
+        try:
+            return await _is_valid_sitemap(client, url)
+        except CertificateError as exc:
+            rejected = exc
+            return False
 
     def log(message: str) -> None:
         if on_log is not None:
@@ -149,19 +168,23 @@ async def discover_sitemap(
             if is_truncated(response):
                 log(t("log.robots_truncated", limit=ROBOTS_LIMIT // (1024 * 1024)))
             for candidate in _parse_robots_sitemaps(response.text):
-                if await _is_valid_sitemap(client, candidate):
+                if await is_valid(candidate):
                     log(t("sitemap.found_robots", url=candidate))
                     return candidate
+    except CertificateError as exc:
+        rejected = exc
     except Exception:  # noqa: BLE001 - robots.txt ist optional
         pass
 
     # Phase 2: typische Pfade durchprobieren.
     for path in _COMMON_SITEMAP_PATHS:
         candidate = f"{origin}{path}"
-        if await _is_valid_sitemap(client, candidate):
+        if await is_valid(candidate):
             log(t("sitemap.found_default", url=candidate))
             return candidate
 
+    if rejected is not None:
+        raise rejected
     raise ValueError(
         t("sitemap.not_found", url=base_url, origin=origin)
     )
@@ -208,7 +231,9 @@ async def load_sitemap(
         except Exception as exc:  # noqa: BLE001 - eine kaputte Unter-Sitemap darf nicht alles killen
             if on_log is not None:
                 reason = (
-                    str(exc) if isinstance(exc, ResponseTooLargeError) else type(exc).__name__
+                    str(exc)
+                    if isinstance(exc, (ResponseTooLargeError, CertificateError))
+                    else type(exc).__name__
                 )
                 on_log(t("log.nested_failed", reason=reason, url=sitemap_url))
 

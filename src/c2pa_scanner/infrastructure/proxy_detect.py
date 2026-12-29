@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 import httpx
 
 from c2pa_scanner.infrastructure.fetch import SITEMAP_LIMIT, fetch
+from c2pa_scanner.infrastructure.tls import httpx_verify
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ def _registrable(host: str) -> str:
 
 
 async def probe_proxy(
-    start_url: str, *, timeout: float = 30.0, proxy: str = ""
+    start_url: str, *, timeout: float = 30.0, proxy: str = "", verify_tls: bool = True
 ) -> ProxyDetection | None:
     """Prueft, ob die Start-URL auf eine fremde Registrable-Domain umgeleitet wird.
 
@@ -49,7 +50,10 @@ async def probe_proxy(
     start_reg = _registrable(start_host)
     try:
         async with httpx.AsyncClient(
-            timeout=timeout, follow_redirects=True, verify=False, proxy=proxy.strip() or None
+            timeout=timeout,
+            follow_redirects=True,
+            verify=httpx_verify(verify_tls),
+            proxy=proxy.strip() or None,
         ) as client:
             response = await fetch(client, start_url, SITEMAP_LIMIT, truncate=True)
     except Exception:  # noqa: BLE001 - Netzwerkfehler ist kein Proxy-Urteil

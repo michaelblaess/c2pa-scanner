@@ -11,11 +11,18 @@ Ohne diese Trennung wuerde ein Testlauf die echten Einstellungen veraendern.
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 import pytest
 
 from c2pa_scanner.i18n import load_locale
+
+# Playwright sucht Chromium unter Linux und macOS im Home-Verzeichnis, das die Tests umlegen.
+if not sys.platform.startswith("win"):
+    _cache = "Library/Caches" if sys.platform == "darwin" else ".cache"
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path.home() / _cache / "ms-playwright"))
 
 
 @pytest.fixture(autouse=True)

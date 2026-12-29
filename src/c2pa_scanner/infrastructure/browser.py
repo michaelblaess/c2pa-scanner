@@ -18,12 +18,18 @@ from types import TracebackType
 from typing import Any
 from urllib.parse import urldefrag
 
+from c2pa_scanner.i18n import t
 from c2pa_scanner.infrastructure.consent import accept_consent
+from c2pa_scanner.infrastructure.tls import CertificateError, is_certificate_error
 from c2pa_scanner.infrastructure.urls import web_url
 
 # page.evaluate und page.close haben in Playwright kein eigenes Zeitlimit.
 _COLLECT_SECONDS = 30.0
 _CLOSE_SECONDS = 10.0
+
+# Woran eine gesperrte Sandbox zu erkennen ist: am Text von Playwright oder, falls der
+# sich aendert, an dem von Chromium selbst.
+_SANDBOX_MARKERS = ("Chromium sandboxing failed", "No usable sandbox")
 
 # JS-Sammler: laeuft im Seitenkontext, geht das DOM inkl. offener Shadow-Roots
 # durch und liefert alle <img>-Quellen sowie CSS-background-image-URLs.
@@ -59,6 +65,45 @@ def sandbox_enabled() -> bool:
     return True
 
 
+class SandboxBlockedError(Exception):
+    """Das System laesst die Chromium-Sandbox nicht zu."""
+
+    def __init__(self) -> None:
+        super().__init__(t("error.sandbox"))
+
+
+async def launch_chromium(
+    playwright: Any, *, args: list[str], proxy: str = "", headless: bool = True
+) -> Any:
+    """Startet Chromium mit Sandbox.
+
+    Raises:
+        SandboxBlockedError:
+        Wenn das System die Sandbox sperrt. Ohne Sandbox wird bewusst nicht gestartet.
+    """
+    try:
+        return await playwright.chromium.launch(
+            headless=headless,
+            args=args,
+            chromium_sandbox=sandbox_enabled(),
+            proxy={"server": proxy} if proxy else None,
+        )
+    except Exception as exc:
+        if any(marker in str(exc) for marker in _SANDBOX_MARKERS):
+            raise SandboxBlockedError from exc
+        raise
+
+
+async def goto(page: Any, url: str, **options: Any) -> None:
+    """Laedt eine Adresse und meldet ein abgelehntes Zertifikat als CertificateError."""
+    try:
+        await page.goto(url, **options)
+    except Exception as exc:
+        if is_certificate_error(exc):
+            raise CertificateError from exc
+        raise
+
+
 async def close_page(page: Any) -> None:
     """Schliesst eine Seite, ohne auf ein blockierendes Seitenskript zu warten."""
     with contextlib.suppress(TimeoutError):
@@ -80,11 +125,13 @@ class PageRenderer:
         proxy: str = "",
         headless: bool = True,
         accept_consent: bool = True,
+        verify_tls: bool = True,
     ) -> None:
         self._timeout = timeout
         self._proxy = proxy.strip()
         self._headless = headless
         self._accept_consent = accept_consent
+        self._verify_tls = verify_tls
         self._pw: Any = None
         self._browser: Any = None
 
@@ -92,13 +139,17 @@ class PageRenderer:
         from playwright.async_api import async_playwright
 
         self._pw = await async_playwright().start()
-        proxy = {"server": self._proxy} if self._proxy else None
-        self._browser = await self._pw.chromium.launch(
-            headless=self._headless,
-            args=["--disable-dev-shm-usage"],
-            chromium_sandbox=sandbox_enabled(),
-            proxy=proxy,
-        )
+        try:
+            self._browser = await launch_chromium(
+                self._pw,
+                args=["--disable-dev-shm-usage"],
+                proxy=self._proxy,
+                headless=self._headless,
+            )
+        except BaseException:
+            # __aexit__ laeuft nach einem Fehler hier nicht mehr.
+            await self._pw.stop()
+            raise
         return self
 
     async def __aexit__(
@@ -116,10 +167,10 @@ class PageRenderer:
         """Rendert page_url und liefert die absoluten, deduplizierten Bild-URLs."""
         if self._browser is None or web_url(page_url) is None:
             return []
-        page = await self._browser.new_page()
+        page = await self._browser.new_page(ignore_https_errors=not self._verify_tls)
         try:
-            await page.goto(
-                page_url, wait_until="networkidle", timeout=int(self._timeout * 1000)
+            await goto(
+                page, page_url, wait_until="networkidle", timeout=int(self._timeout * 1000)
             )
             # Hinter einem Consent-Banner bleiben Bilder haeufig ungeladen (die
             # Seite schaltet sie erst nach der Zustimmung frei) - erst zustimmen,

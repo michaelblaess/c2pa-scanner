@@ -120,17 +120,22 @@ class SettingsScreen(BaseSettingsScreen):  # type: ignore[misc]
                 disabled=not rate_on,
             )
             yield Static(t("settings.rate_hint"), classes="hint")
-        with (
-            TabPane(t("settings.tab_network"), id="settings-tab-net"),
-            VerticalScroll(),
-            Horizontal(classes="settings-row"),
-        ):
-            yield Label(t("settings.proxy_label"))
-            yield Input(
-                value=str(self._settings.get("proxy_url", "")),
-                placeholder=t("settings.proxy_placeholder"),
-                id="set-proxy",
-            )
+        with TabPane(t("settings.tab_network"), id="settings-tab-net"), VerticalScroll():
+            with Horizontal(classes="settings-row"):
+                yield Label(t("settings.proxy_label"))
+                yield Input(
+                    value=str(self._settings.get("proxy_url", "")),
+                    placeholder=t("settings.proxy_placeholder"),
+                    id="set-proxy",
+                )
+            with Horizontal(classes="settings-row"):
+                yield Label(t("settings.verify_tls_label"))
+                yield Checkbox(
+                    t("settings.verify_tls_checkbox"),
+                    value=self._settings.get("verify_tls", True) is not False,
+                    id="set-verify-tls",
+                )
+            yield Static(t("settings.verify_tls_hint"), classes="hint")
         with TabPane(t("settings.tab_view"), id="settings-tab-view"), VerticalScroll():
             with Horizontal(classes="settings-row"):
                 yield Label(t("settings.graphics_label"))
@@ -189,6 +194,7 @@ class SettingsScreen(BaseSettingsScreen):  # type: ignore[misc]
 
     def collect_app_settings(self, settings: dict[str, object]) -> None:
         settings["proxy_url"] = self.query_one("#set-proxy", Input).value.strip()
+        settings["verify_tls"] = self.query_one("#set-verify-tls", Checkbox).value
         settings["graphics_preview"] = self.query_one("#set-graphics", Checkbox).value
         settings["accept_consent"] = self.query_one("#set-consent", Checkbox).value
         settings["browser_render"] = self.query_one("#set-render", Checkbox).value

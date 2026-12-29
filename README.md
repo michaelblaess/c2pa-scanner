@@ -124,10 +124,27 @@ c2pa-scanner scan https://www.example.com/sitemap.xml --render --rate-limit 20
 # Leave cookie banners in place instead of accepting them (only affects --render)
 c2pa-scanner scan https://www.example.com/sitemap.xml --render --no-consent
 
+# Skip certificate checking for this run only (test systems with a self-signed certificate)
+c2pa-scanner scan https://staging.example.com/sitemap.xml --insecure
+c2pa-scanner tui https://staging.example.com/sitemap.xml --insecure
+
 # Create a signed C2PA test image (positive test fixture)
 c2pa-scanner make-testimage ./test-ai.jpg
 c2pa-scanner make-testimage ./test-edited.jpg --edited
 ```
+
+**Certificates:** TLS certificates are verified by default, against the operating system's
+certificate store - so corporate proxies whose root certificate is installed there work too. An
+invalid or unknown certificate is rejected with a message in the log. Switch the check off
+permanently under *Settings -> Network*, or for a single run with `--insecure`, which is not saved.
+The setting applies to the TUI only, `scan` on the command line always verifies unless `--insecure`
+is given.
+
+**Chromium sandbox on Linux:** `--render` and the page preview start Chromium with its sandbox. Some
+systems block it, such as Ubuntu 23.10 and later through AppArmor. The scanner then says so instead of
+continuing without a sandbox. The
+[Chromium documentation](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)
+describes the ways to fix it, for example with the sandbox helper of an installed Google Chrome.
 
 ## How it works
 

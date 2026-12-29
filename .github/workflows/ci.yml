@@ -11,7 +11,12 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu ab 23.10 kann die Chromium-Sandbox per AppArmor sperren, siehe test_tls.py.
+        os: [ubuntu-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -27,6 +32,9 @@ jobs:
 
       - name: Mypy (strict)
         run: uv run mypy src
+
+      - name: Install Chromium
+        run: uv run python -m playwright install --with-deps chromium
 
       - name: Pytest
         run: uv run pytest -q

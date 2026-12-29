@@ -172,7 +172,7 @@ class _HangingPage:
     async def close(self) -> None:
         await asyncio.sleep(3)
 
-    async def new_page(self) -> _HangingPage:
+    async def new_page(self, **kwargs: object) -> _HangingPage:
         return self
 
 

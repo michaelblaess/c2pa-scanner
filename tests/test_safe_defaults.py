@@ -37,3 +37,11 @@ class TestSafeDefaults:
     def test_robots_is_respected_by_default(self) -> None:
         args = build_parser().parse_args(["scan", "https://example.com/sitemap.xml"])
         assert args.ignore_robots is False
+
+    def test_certificates_are_verified_by_default(self) -> None:
+        for argv in ([], ["tui"], ["scan", "https://example.com/sitemap.xml"]):
+            assert build_parser().parse_args(argv).insecure is False
+
+    def test_insecure_works_before_and_after_the_command(self) -> None:
+        for argv in (["--insecure"], ["--insecure", "tui"], ["tui", "--insecure"]):
+            assert build_parser().parse_args(argv).insecure is True
