@@ -4,15 +4,15 @@
     Richtet die Dev-Umgebung ein (uv sync + dev-Tools).
 .DESCRIPTION
     Hinter dem Corporate-Proxy (Zscaler) nutzt uv den Windows-Zertifikatspeicher
-    via --native-tls; SSL_CERT_FILE wird geleert, weil rustls das Bundle ablehnt.
+    via --system-certs; SSL_CERT_FILE wird geleert, weil rustls das Bundle ablehnt.
 #>
 $ErrorActionPreference = "Stop"
 
 $env:SSL_CERT_FILE = $null
 $env:REQUESTS_CA_BUNDLE = $null
 
-Write-Host "uv sync (--extra dev, --native-tls)..." -ForegroundColor Cyan
-uv sync --extra dev --native-tls
+Write-Host "uv sync (--extra dev, --system-certs)..." -ForegroundColor Cyan
+uv sync --extra dev --system-certs
 if ($LASTEXITCODE -ne 0) { throw "uv sync fehlgeschlagen" }
 
 Write-Host "Playwright Chromium..." -ForegroundColor Cyan
