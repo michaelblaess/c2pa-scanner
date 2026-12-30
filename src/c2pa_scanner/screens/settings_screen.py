@@ -23,7 +23,7 @@ _RATE_STEPS: tuple[tuple[int, str], ...] = (
 )
 
 
-class SettingsScreen(BaseSettingsScreen):  # type: ignore[misc]
+class SettingsScreen(BaseSettingsScreen):
     """Einstellungen: Scan, Netzwerk (Proxy), Anzeige, plus Speicherort-Tab."""
 
     DEFAULT_CSS = """

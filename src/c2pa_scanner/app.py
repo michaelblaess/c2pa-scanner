@@ -78,7 +78,7 @@ def _progress_bar(done: int, total: int) -> str:
     return "█" * filled + "░" * (_BAR_WIDTH - filled)
 
 
-class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):  # type: ignore[misc]
+class C2paScannerApp(CrashGuard, ClickableLinksMixin, LogRouter, App[None]):
     """Sitemap laden, Seiten crawlen, Bilder auf C2PA/KI pruefen, Bild vorschauen."""
 
     CSS_PATH = "app.tcss"

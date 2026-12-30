@@ -11,7 +11,7 @@ from c2pa_scanner.text_safety import clean, plain_text
 _LEVEL_STYLE = {"success": "green", "warning": "yellow", "error": "bold red", "debug": "dim"}
 
 
-class PlainLogPanel(LogPanel):  # type: ignore[misc]
+class PlainLogPanel(LogPanel):
     """Die Meldungen enthalten fremde Adressen und Fehlertexte, aber nie eigenes Markup."""
 
     def write_log(self, text: str, level: str = "info") -> None:
